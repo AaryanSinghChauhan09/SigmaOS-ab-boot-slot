@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! SigmaOS-ab-boot-slot: ab boot slot component model.
 //!
 //! Real implementation: slots, events, validation, deterministic storage.
