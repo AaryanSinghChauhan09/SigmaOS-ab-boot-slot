@@ -1,20 +1,23 @@
-//! SigmaOS-ab-boot-slot — CLI over the persistent slot store.
+//! SigmaOS-ab-boot-slot CLI — A/B boot slot management.
 //!
-//! Commands:
-//!   slot add <id> <name> [kind] [detail]
-//!   slot list
-//!   event add <id> <subject> [detail] [timestamp]
-//!   event list
-//!   stats
+//!   ab-slot list                  Show both slots + current
+//!   ab-slot init SLOT VERSION     Create/update a slot
+//!   ab-slot current [SLOT]        Show or switch current slot
+//!   ab-slot mark-good SLOT        Mark slot good (commit boot)
+//!   ab-slot mark-bad SLOT         Mark slot bad
+//!   ab-slot tries SLOT            Decrement boot tries
+//!   ab-slot decide                Which slot boots next
+//!   ab-slot booted                Slot for the running boot
 //!
-//! Store location: `--store PATH`, `$SIGMAOS_AB_BOOT_SLOT_STORE`, else
-//! `$XDG_STATE_HOME/sigmaos/ab-boot-slot.db`.
+//! Env: SIGMAOS_SLOT_ROOT (default /boot/sigmaos/slots).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use ab_boot_slot::{AbBootSlot, Event, Slot};
+use ab_boot_slot::{
+    booted_slot, current_slot, decide_next, decrement_tries, list_slots, mark_slot, set_current,
+    set_slot, Slot, SlotId, SlotStatus,
+};
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("sigmaos-ab-boot-slot: {msg}");
@@ -23,142 +26,188 @@ fn fail(msg: impl std::fmt::Display) -> ExitCode {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: sigmaos-ab-boot-slot [--store PATH] <command>\n\
+        "usage: sigmaos-ab-boot-slot <command>\n\
          \n\
          commands:\n\
-         \x20 slot add <id> <name> [kind] [detail]\n\
-         \x20 slot list\n\
-         \x20 event add <id> <subject> [detail] [timestamp]\n\
-         \x20 event list\n\
-         \x20 stats"
+         \x20 list\n\
+         \x20 init SLOT VERSION [--tries N] [--priority N]\n\
+         \x20 current [SLOT]\n\
+         \x20 mark-good SLOT\n\
+         \x20 mark-bad SLOT\n\
+         \x20 tries SLOT\n\
+         \x20 decide\n\
+         \x20 booted"
     );
     std::process::exit(2);
 }
 
-fn store_path(args: &[String]) -> Result<(PathBuf, Vec<String>), ExitCode> {
-    let mut path = std::env::var("SIGMAOS_AB_BOOT_SLOT_STORE")
+fn root() -> PathBuf {
+    std::env::var_os("SIGMAOS_SLOT_ROOT")
         .map(PathBuf::from)
-        .ok()
-        .or_else(|| {
-            std::env::var("XDG_STATE_HOME")
-                .ok()
-                .map(|d| PathBuf::from(d).join("sigmaos/ab-boot-slot.db"))
-        })
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".local/state/sigmaos/ab-boot-slot.db"))
-        })
-        .unwrap_or_else(|| PathBuf::from("ab-boot-slot.db"));
-    let mut rest = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "--store" {
-            match it.next() {
-                Some(p) => path = PathBuf::from(p),
-                None => return Err(fail("--store requires a path")),
-            }
-        } else {
-            rest.push(a.clone());
-        }
-    }
-    Ok((path, rest))
+        .unwrap_or_else(|| PathBuf::from("/boot/sigmaos/slots"))
 }
 
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+fn parse_slot(s: &str) -> Result<SlotId, String> {
+    SlotId::parse(s).ok_or_else(|| format!("invalid slot '{s}' (want a|b)"))
+}
+
+fn print_slot(s: &ab_boot_slot::Slot, cur: Option<SlotId>) {
+    let marker = if Some(s.id) == cur { "*" } else { " " };
+    println!(
+        "{} {} version={} tries_left={} priority={} status={}",
+        marker,
+        s.id,
+        s.version,
+        s.tries_left,
+        s.priority,
+        s.status.as_str()
+    );
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
+    if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
         usage();
     }
-    let (path, rest) = match store_path(&args) {
-        Ok(v) => v,
-        Err(code) => return code,
-    };
-    let mut store = match AbBootSlot::load_from(&path) {
-        Ok(s) => s,
-        Err(e) => return fail(format!("cannot load {}: {e}", path.display())),
-    };
-    let (cmd, rest) = match rest.split_first() {
-        Some((c, sub)) => (c.as_str(), sub),
-        None => usage(),
-    };
-
-    let mut dirty = false;
-    match cmd {
-        "slot" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, name) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(n)) => (i.clone(), n.clone()),
-                    _ => usage(),
-                };
-                let kind = rest.get(3).cloned().unwrap_or_else(|| "default".into());
-                let detail = rest.get(4).cloned().unwrap_or_default();
-                match store.add_slot(Slot {
-                    id,
-                    name,
-                    kind,
-                    detail,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
+    let root = root();
+    match args[0].as_str() {
+        "list" => match list_slots(&root) {
+            Ok((a, b)) => {
+                let cur = current_slot(&root).ok().flatten();
+                println!(
+                    "current: {}",
+                    cur.map(|c| c.to_string()).unwrap_or_else(|| "-".into())
+                );
+                for s in [a, b].into_iter().flatten() {
+                    print_slot(&s, cur);
                 }
+                ExitCode::SUCCESS
             }
-            Some("list") => {
-                for it in store.slots() {
-                    println!("{}\t{}\t{}\t{}", it.id, it.name, it.kind, it.detail);
-                }
-            }
-            _ => usage(),
+            Err(e) => fail(e),
         },
-        "event" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, subject) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(s)) => (i.clone(), s.clone()),
-                    _ => usage(),
-                };
-                let detail = rest.get(3).cloned().unwrap_or_default();
-                let timestamp = match rest.get(4) {
-                    Some(t) => match t.parse::<u64>() {
-                        Ok(v) => v,
-                        Err(_) => return fail(format!("invalid timestamp: {t}")),
-                    },
-                    None => now(),
-                };
-                match store.add_event(Event {
-                    id,
-                    subject,
-                    detail,
-                    timestamp,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
+        "init" => {
+            if args.len() < 3 {
+                usage();
             }
-            Some("list") => {
-                for e in store.events() {
-                    println!("{}\t{}\t{}\t{}", e.id, e.subject, e.timestamp, e.detail);
+            let id = match parse_slot(&args[1]) {
+                Ok(i) => i,
+                Err(e) => return fail(e),
+            };
+            let mut slot = Slot::new(id, args[2].clone());
+            let mut i = 3;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--tries" => {
+                        slot.tries_left = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(3);
+                        i += 1;
+                    }
+                    "--priority" => {
+                        slot.priority = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(0);
+                        i += 1;
+                    }
+                    "--status" => {
+                        slot.status = args
+                            .get(i + 1)
+                            .map(|v| SlotStatus::parse(v))
+                            .unwrap_or(SlotStatus::Unknown);
+                        i += 1;
+                    }
+                    _ => return fail(format_args!("unknown option {}", args[i])),
                 }
+                i += 1;
             }
-            _ => usage(),
-        },
-        "stats" => {
-            println!("slots: {}", store.slot_count());
-            println!("events: {}", store.event_count());
+            match set_slot(&root, &slot) {
+                Ok(()) => {
+                    println!("slot {} initialized (version {})", id, slot.version);
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
+            }
         }
+        "current" => {
+            if let Some(s) = args.get(1) {
+                match parse_slot(s) {
+                    Ok(id) => match set_current(&root, id) {
+                        Ok(()) => {
+                            println!("current → {}", id);
+                            ExitCode::SUCCESS
+                        }
+                        Err(e) => fail(e),
+                    },
+                    Err(e) => fail(e),
+                }
+            } else {
+                match current_slot(&root) {
+                    Ok(Some(id)) => {
+                        println!("{id}");
+                        ExitCode::SUCCESS
+                    }
+                    Ok(None) => {
+                        println!("-");
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => fail(e),
+                }
+            }
+        }
+        "mark-good" | "mark-bad" => {
+            let Some(s) = args.get(1) else { usage() };
+            let id = match parse_slot(s) {
+                Ok(i) => i,
+                Err(e) => return fail(e),
+            };
+            match mark_slot(&root, id, args[0] == "mark-good") {
+                Ok(()) => {
+                    println!(
+                        "slot {} marked {}",
+                        id,
+                        if args[0] == "mark-good" {
+                            "good"
+                        } else {
+                            "bad"
+                        }
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
+            }
+        }
+        "tries" => {
+            let Some(s) = args.get(1) else { usage() };
+            let id = match parse_slot(s) {
+                Ok(i) => i,
+                Err(e) => return fail(e),
+            };
+            match decrement_tries(&root, id) {
+                Ok(t) => {
+                    println!("{}", t);
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
+            }
+        }
+        "decide" => match decide_next(&root) {
+            Ok(Some(id)) => {
+                println!("{id}");
+                ExitCode::SUCCESS
+            }
+            Ok(None) => {
+                println!("-");
+                ExitCode::from(1)
+            }
+            Err(e) => fail(e),
+        },
+        "booted" => match booted_slot(&root) {
+            Ok(Some(id)) => {
+                println!("{id}");
+                ExitCode::SUCCESS
+            }
+            Ok(None) => {
+                println!("-");
+                ExitCode::from(1)
+            }
+            Err(e) => fail(e),
+        },
         _ => usage(),
     }
-
-    if dirty {
-        if let Err(e) = store.save_to(&path) {
-            return fail(format!("cannot save {}: {e}", path.display()));
-        }
-    }
-    ExitCode::SUCCESS
 }
