@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-ab-boot-slot: A/B boot slot management.
 //!
 //! Android-style A/B slots with boot counting, inspired by

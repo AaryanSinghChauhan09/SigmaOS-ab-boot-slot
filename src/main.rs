@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-ab-boot-slot CLI — A/B boot slot management.
 //!
 //!   ab-slot list                  Show both slots + current
