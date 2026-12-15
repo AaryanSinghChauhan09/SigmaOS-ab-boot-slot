@@ -25,9 +25,7 @@ fn fail(msg: impl std::fmt::Display) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn usage() -> ! {
-    eprintln!(
-        "usage: sigmaos-ab-boot-slot <command>\n\
+const USAGE: &str = "usage: sigmaos-ab-boot-slot <command>\n\
          \n\
          commands:\n\
          \x20 list\n\
@@ -37,9 +35,16 @@ fn usage() -> ! {
          \x20 mark-bad SLOT\n\
          \x20 tries SLOT\n\
          \x20 decide\n\
-         \x20 booted"
-    );
+         \x20 booted";
+
+fn usage() -> ! {
+    eprintln!("{USAGE}");
     std::process::exit(2);
+}
+
+fn help() -> ! {
+    println!("{USAGE}");
+    std::process::exit(0);
 }
 
 fn root() -> PathBuf {
@@ -68,7 +73,7 @@ fn print_slot(s: &ab_boot_slot::Slot, cur: Option<SlotId>) {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
-        usage();
+        help();
     }
     let root = root();
     match args[0].as_str() {
