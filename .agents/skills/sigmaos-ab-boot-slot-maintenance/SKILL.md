@@ -1,6 +1,6 @@
 ---
 name: sigmaos-ab-boot-slot-maintenance
-description: Maintain SigmaOS-ab-boot-slot (system): ab boot slot component
+description: "Maintain SigmaOS-ab-boot-slot (system): ab boot slot component"
 ---
 
 # SigmaOS-ab-boot-slot Maintenance & Parity Skill
