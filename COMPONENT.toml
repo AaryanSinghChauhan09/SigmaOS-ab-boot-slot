@@ -7,7 +7,7 @@ description = "A/B boot slot management"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-ab-boot-slot"]
 depends_on = []
 
 [maturity]
