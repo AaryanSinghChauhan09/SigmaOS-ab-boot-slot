@@ -4,7 +4,7 @@ ab boot slot component
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-ab-boot-slot`
 - **Maturity:** Implemented
 - **Language:** rust
 
