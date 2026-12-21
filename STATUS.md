@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** ab boot slot component
+- **Description:** A/B boot slot management
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-ab-boot-slot` · Version `0.1.0` · Kind `boot` · Category `Boot`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
