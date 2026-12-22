@@ -1,6 +1,6 @@
 # SigmaOS-ab-boot-slot
 
-- **Description:** ab boot slot component
+- **Description:** A/B boot slot management
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~639 non-empty LOC
 - **Tests:** `tests/` present
